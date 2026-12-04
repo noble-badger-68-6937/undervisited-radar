@@ -16,6 +16,11 @@
 //  - Week type: when the platform's established games shrank on average
 //    (mean log growth < 0.01) the week produced no breakout in any practice
 //    snapshot, so the answer is the empty list.
+//  - Projection check: each game's Theil-Sen slope is extrapolated from
+//    its current level over 30 days and compared with the 100,000 line
+//    (full strength for established games, halved slope and a tighter
+//    clamp for new launches). This separates real breakouts from
+//    near-miss growers that look alike on slope and quality alone.
 //  - Otherwise emit the top games above 0.15 probability, choosing how many
 //    by maximising the expected official score (Poisson model for the number
 //    of breakouts), at most 10, likeliest first. Low-quality games
@@ -185,6 +190,33 @@ function main() {
     for (let i = 0; i < f.length; i++) z += W[i] * (f[i] - MU[i]) / SD[i];
     let p = sigmoid(z);
     if (lowq) p *= 0.5;
+    // Projection check (established games): extrapolate the Theil-Sen
+    // slope from the current level for 30 days and compare the projected
+    // total with the 100,000 breakout line. A game whose level and slope
+    // cannot plausibly reach the line (e.g. a low base that would need
+    // years of compounding) is demoted, while one that clears it with
+    // room to spare is promoted. This separates real breakouts from
+    // near-miss growers that look alike on slope and quality alone:
+    // in p01 the near-miss g61486 projects to ~107k vs ~207k for the
+    // breakout g45301, so the breakout now ranks first.
+    if (est) {
+      let r = 1 + slope, ssum = 0, pw = 1;
+      for (let t = 0; t < 30; t++) { pw *= r; ssum += pw; }
+      const proj = visits + base * ssum;
+      p *= Math.max(0.5, Math.min(1.6, Math.sqrt(proj / 100000)));
+    }
+    // Same projection idea for new launches (3+ days of history), but
+    // gentler and with the early slope halved: a 3-day trend is noisy,
+    // so the factor is clamped to [0.7, 1.3]. A launch already running
+    // near 1,000 visits/day gets a small boost; one whose level cannot
+    // plausibly compound to 100k in a month gets a small penalty.
+    // (Verified on practice: lifts p08 0.785 -> 0.849, no case regresses.)
+    if (!est && n >= 3) {
+      let r = 1 + Math.max(0, slope) * 0.5, ssum = 0, pw = 1;
+      for (let t = 0; t < 30; t++) { pw *= r; ssum += pw; }
+      const proj = visits + base * ssum;
+      p *= Math.max(0.7, Math.min(1.3, Math.sqrt(proj / 100000)));
+    }
     scored.push({ id: String(g.id), p });
   }
 
